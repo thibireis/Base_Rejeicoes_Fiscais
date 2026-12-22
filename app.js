@@ -150,22 +150,170 @@ function showToast(message) {
 }
 
 /* ==========================================================================
-   2. Persistência e Sincronização com database.js / JSON
+   2. Persistência e Sincronização Online (GitHub Pages / API + Local)
    ========================================================================== */
-async function persistDatabase(toastMsg) {
-  rejections = await window.FiscalDB.saveRules(rejections);
+async function persistDatabase(toastMsg, commitMessage) {
+  const result = await window.FiscalDB.saveRules(rejections, {
+    commitMessage: commitMessage || toastMsg || 'Atualização da base fiscal'
+  });
+  rejections = result.rules;
   updateTabCounters();
   updateDbSyncStatus();
-  if (toastMsg) showToast(toastMsg);
+
+  if (result.cloudPublished) {
+    showToast(`☁️ ${toastMsg || 'Salvo'} (Publicado online para todos os usuários!)`);
+  } else if (result.cloudError) {
+    showToast(`⚠️ Salvo localmente, mas falhou ao publicar no GitHub: ${result.cloudError}`);
+  } else if (toastMsg) {
+    const hasGh = window.FiscalDB.hasGitHubPushConfigured();
+    showToast(hasGh ? toastMsg : `${toastMsg} (Salvo localmente — publique no GitHub para outros usuários)`);
+  }
+}
+
+function hasPendingLocalChanges() {
+  return rejections.some(r => Boolean(r.localPending));
 }
 
 function updateDbSyncStatus() {
   const statusEl = document.getElementById('dbStatusText');
+  const pendingBanner = document.getElementById('pendingCloudBanner');
+  const btnPushNow = document.getElementById('btnPushCloudNow');
   if (!statusEl) return;
-  if (window.FiscalDB.hasLinkedFile()) {
-    statusEl.innerHTML = `<span class="status-dot"></span>Banco sincronizado com <strong>${escapeHtml(window.FiscalDB.getLinkedFileName())}</strong> (${rejections.length} regras)`;
+
+  const ghConfigured = window.FiscalDB.hasGitHubPushConfigured();
+  const cfg = window.FiscalDB.getGitHubConfig();
+  const meta = window.FiscalDB.getSyncMeta();
+  const pendingCount = rejections.filter(r => r.localPending).length;
+
+  if (btnPushNow) {
+    btnPushNow.style.display = ghConfigured ? 'inline-flex' : 'none';
+  }
+
+  if (pendingBanner) {
+    pendingBanner.classList.toggle('visible', pendingCount > 0 && !ghConfigured);
+  }
+
+  if (ghConfigured) {
+    const pendText = pendingCount > 0 ? ` • <strong>${pendingCount} pendente(s) de envio</strong>` : '';
+    statusEl.innerHTML = `<span class="status-dot cloud"></span>Conectado ao GitHub <strong>${escapeHtml(cfg.owner)}/${escapeHtml(cfg.repo)}</strong> (${rejections.length} regras)${pendText}`;
+  } else if (window.FiscalDB.hasLinkedFile()) {
+    statusEl.innerHTML = `<span class="status-dot"></span> Vinculado ao arquivo local <strong>${escapeHtml(window.FiscalDB.getLinkedFileName())}</strong> (${rejections.length} regras)`;
+  } else if (meta.remoteAvailable) {
+    statusEl.innerHTML = `<span class="status-dot${pendingCount > 0 ? ' warning' : ''}"></span>Base online sincronizada (${rejections.length} regras${meta.lastSyncedAt ? ` às ${meta.lastSyncedAt}` : ''}) — configure <strong>☁️ Sync GitHub</strong> para gravar alterações na URL`;
   } else {
-    statusEl.innerHTML = `<span class="status-dot"></span>Banco ativo no navegador (${rejections.length} regras) — use "Baixar database.js Atualizado" para salvar no projeto`;
+    statusEl.innerHTML = `<span class="status-dot${pendingCount > 0 ? ' warning' : ''}"></span>Banco ativo (${rejections.length} regras) — clique em <strong>☁️ Configurar Sync GitHub</strong> para gravar direto na URL`;
+  }
+}
+
+function downloadUpdatedDataJson() {
+  window.FiscalDB.downloadDataJson(rejections);
+  showToast('Arquivo data.json atualizado baixado! Envie-o para a raiz do seu repositório GitHub.');
+}
+
+async function forceReloadFromCloud() {
+  try {
+    showToast('🔄 Buscando atualizações mais recentes do servidor/GitHub...');
+    rejections = await window.FiscalDB.loadRules();
+    updateTabCounters();
+    rebuildFilterChips();
+    renderCards();
+    showToast(`✅ Base sincronizada com sucesso (${rejections.length} regras)!`);
+  } catch (err) {
+    alert('Erro ao atualizar da nuvem: ' + (err.message || err));
+  }
+}
+
+function openGitHubConfigModal() {
+  const cfg = window.FiscalDB.getGitHubConfig();
+  document.getElementById('ghOwner').value = cfg.owner || '';
+  document.getElementById('ghRepo').value = cfg.repo || '';
+  document.getElementById('ghBranch').value = cfg.branch || 'main';
+  document.getElementById('ghPath').value = cfg.path || 'data.json';
+  document.getElementById('ghToken').value = cfg.token || '';
+  document.getElementById('ghAutoPublish').checked = cfg.autoPublish !== false;
+  document.getElementById('ghConfigModalBackdrop').classList.add('open');
+}
+
+function closeGitHubConfigModal() {
+  document.getElementById('ghConfigModalBackdrop').classList.remove('open');
+}
+
+function clearGitHubToken() {
+  const cfg = window.FiscalDB.getGitHubConfig();
+  window.FiscalDB.saveGitHubConfig({ ...cfg, token: '' });
+  document.getElementById('ghToken').value = '';
+  updateDbSyncStatus();
+  showToast('Token do GitHub removido deste navegador.');
+}
+
+async function saveGitHubConfigForm(event) {
+  event.preventDefault();
+  const btn = document.getElementById('btnSaveGhConfig');
+  const cfg = window.FiscalDB.saveGitHubConfig({
+    owner: document.getElementById('ghOwner').value,
+    repo: document.getElementById('ghRepo').value,
+    branch: document.getElementById('ghBranch').value,
+    path: document.getElementById('ghPath').value,
+    token: document.getElementById('ghToken').value,
+    autoPublish: document.getElementById('ghAutoPublish').checked
+  });
+
+  updateDbSyncStatus();
+
+  if (!cfg.token) {
+    closeGitHubConfigModal();
+    showToast('Repositório configurado para leitura em tempo real (sem token de gravação).');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Testando e publicando no GitHub...';
+  try {
+    rejections = await window.FiscalDB.publishToGitHub(
+      rejections,
+      `Sincronização inicial da base fiscal (${rejections.length} regras)`
+    );
+    updateTabCounters();
+    updateDbSyncStatus();
+    closeGitHubConfigModal();
+    showToast('☁️ Conectado e publicado no GitHub! Todos os usuários da URL já recebem as atualizações.');
+  } catch (err) {
+    alert('Não foi possível gravar no GitHub:
+
+' + (err.message || err) + '
+
+Verifique se o Usuário, Repositório, Branch (ex: main) e a permissão "Contents: Read and write" do Token estão corretos.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '💾 Salvar e Testar Publicação';
+  }
+}
+
+async function pushDatabaseToGitHubNow() {
+  if (!window.FiscalDB.hasGitHubPushConfigured()) {
+    openGitHubConfigModal();
+    return;
+  }
+  const btn = document.getElementById('btnPushCloudNow');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Publicando...';
+  }
+  try {
+    rejections = await window.FiscalDB.publishToGitHub(
+      rejections,
+      `Publicação manual da base fiscal (${rejections.length} regras)`
+    );
+    updateTabCounters();
+    updateDbSyncStatus();
+    showToast('☁️ Base publicada com sucesso no GitHub para todos os usuários da URL!');
+  } catch (err) {
+    alert('Falha ao publicar no GitHub: ' + (err.message || err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🚀 Publicar na URL Agora';
+    }
   }
 }
 
@@ -210,8 +358,8 @@ function importJSON(event) {
     try {
       const imported = JSON.parse(e.target.result);
       if (Array.isArray(imported)) {
-        rejections = imported;
-        await persistDatabase(`Base JSON carregada (${rejections.length} regras)!`);
+        rejections = imported.map(r => ({ ...r, updatedAt: r.updatedAt || Date.now(), localPending: true }));
+        await persistDatabase(`Base JSON carregada (${rejections.length} regras)!`, `Importação de base JSON (${imported.length} regras)`);
         rebuildFilterChips();
         renderCards();
       } else {
@@ -730,8 +878,8 @@ async function saveSupportOrientation(event) {
 
   const idx = rejections.findIndex(r => r.id === editingSupportRuleId);
   if (idx !== -1) {
-    rejections[idx] = { ...rejections[idx], solucao: cleanedHtml };
-    await persistDatabase('Orientação ao cliente atualizada com sucesso!');
+    rejections[idx] = { ...rejections[idx], solucao: cleanedHtml, updatedAt: Date.now(), localPending: true };
+    await persistDatabase('Orientação ao cliente atualizada com sucesso!', `Atualização de orientação de suporte (${rejections[idx].codigo})`);
     renderCards();
   }
   closeSupportEditor();
@@ -793,11 +941,13 @@ async function saveRejection(e) {
   const st = getModalityStyle(modalidade);
   const newItem = {
     id: `${st.prefix}_manual_${Date.now()}_${codigo.replace(/[^a-zA-Z0-9]/g, '')}`,
-    ...candidate
+    ...candidate,
+    updatedAt: Date.now(),
+    localPending: true
   };
 
   rejections.unshift(newItem);
-  await persistDatabase(`Nova rejeição ${codigo} adicionada em ${st.display}!`);
+  await persistDatabase(`Nova rejeição ${codigo} adicionada em ${st.display}!`, `Nova regra ${codigo} (${modalidade})`);
   closeNewRuleModal();
 
   // Muda para a aba correspondente à regra recém-criada caso esteja em outra aba
@@ -1601,7 +1751,9 @@ async function confirmNtImport() {
     const st = getModalityStyle(item.modalidade);
     return {
       ...item,
-      id: `${st.prefix}_nt_${Date.now()}_${i}_${item.codigo.replace(/[^a-zA-Z0-9]/g, '')}_${(item.rv || '').replace(/[^a-zA-Z0-9]/g, '')}`
+      id: `${st.prefix}_nt_${Date.now()}_${i}_${item.codigo.replace(/[^a-zA-Z0-9]/g, '')}_${(item.rv || '').replace(/[^a-zA-Z0-9]/g, '')}`,
+      updatedAt: Date.now(),
+      localPending: true
     };
   });
 
@@ -1618,7 +1770,7 @@ async function confirmNtImport() {
   }
 
   rejections = [...toAdd, ...rejections];
-  await persistDatabase(`${toAdd.length} novas regras adicionadas na aba ${targetMod}!`);
+  await persistDatabase(`${toAdd.length} novas regras adicionadas na aba ${targetMod}!`, `Importação de ${toAdd.length} regras de ${ntLabel} (${targetMod})`);
 
   closeNtUploadModal();
 

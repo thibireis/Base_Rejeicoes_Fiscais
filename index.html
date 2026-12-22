@@ -61,15 +61,32 @@
       <div class="db-sync-bar">
         <span id="dbStatusText"><span class="status-dot"></span>Carregando banco de dados...</span>
         <div class="db-sync-actions">
-          <button type="button" class="btn btn-outline btn-sm" onclick="openStoredPdfsModal()" title="Consultar PDFs de Notas Técnicas carregados no sistema">
-            📚 PDFs de NTs Salvos (<span id="savedPdfsCount">0</span>)
+          <button type="button" class="btn btn-github btn-sm" onclick="openGitHubConfigModal()" title="Configurar gravação automática no repositório do GitHub para que todos os usuários da URL vejam as novas regras">
+            ☁️ Configurar Sync GitHub
           </button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="linkDatabaseFile()" title="Vincula o arquivo database.js local para gravação automática no disco (Chrome/Edge)">
-            🔗 Vincular database.js
+          <button type="button" id="btnPushCloudNow" class="btn btn-primary btn-sm" style="display:none" onclick="pushDatabaseToGitHubNow()" title="Gravar todas as regras atuais diretamente no repositório GitHub">
+            🚀 Publicar na URL Agora
           </button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="downloadUpdatedDatabaseJs()" title="Baixa o arquivo database.js atualizado com todas as novas regras, imagens e edições">
-            💾 Baixar database.js Atualizado
+          <button type="button" class="btn btn-outline btn-sm" onclick="forceReloadFromCloud()" title="Buscar imediatamente novas regras publicadas no servidor/GitHub">
+            🔄 Atualizar da Nuvem
           </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="openStoredPdfsModal()" title="Consultar PDFs de Notas Técnicas carregados neste navegador">
+            📚 PDFs Locais (<span id="savedPdfsCount">0</span>)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadUpdatedDataJson()" title="Baixa o arquivo data.json atualizado para upload manual no GitHub">
+            💾 Baixar data.json
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadUpdatedDatabaseJs()" title="Baixa o arquivo database.js completo atualizado">
+            💾 Baixar database.js
+          </button>
+        </div>
+      </div>
+
+      <div id="pendingCloudBanner" class="pending-banner">
+        <span>⚠️ Você adicionou/editou regras apenas neste navegador. Para que outros usuários da URL vejam, configure o <strong>Sync GitHub</strong> (gravação automática) ou suba o arquivo <strong>data.json</strong> atualizado no repositório.</span>
+        <div style="display:flex; gap:0.4rem;">
+          <button type="button" class="btn btn-github btn-sm" onclick="openGitHubConfigModal()">☁️ Ativar Gravação no GitHub</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadUpdatedDataJson()">💾 Baixar data.json</button>
         </div>
       </div>
 
@@ -371,6 +388,78 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" onclick="closeStoredPdfsModal()">Fechar</button>
       </div>
+    </div>
+  </div>
+
+
+  <!-- ========================================================================
+       MODAL 5: Configurar Gravação Automática no GitHub Pages (API GitHub)
+       ======================================================================== -->
+  <div id="ghConfigModalBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2>☁️ Sincronização Online com GitHub Pages</h2>
+          <p style="font-size: 0.82rem; color: var(--muted); margin-top: 0.18rem;">
+            Permite que qualquer Nota Técnica, Nova Regra ou Orientação de Suporte salva aqui seja gravada diretamente no repositório do GitHub e fique visível para todos os usuários da URL.
+          </p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeGitHubConfigModal()" aria-label="Fechar">&times;</button>
+      </div>
+
+      <div class="cloud-info-box">
+        <strong>Como gerar seu Token de Gravação (leva 1 minuto no GitHub):</strong>
+        <ol>
+          <li>No GitHub, clique na sua foto (canto superior direito) &rarr; <strong>Settings</strong> &rarr; <strong>Developer settings</strong> (final do menu esquerdo).</li>
+          <li>Clique em <strong>Personal access tokens</strong> &rarr; <strong>Fine-grained tokens</strong> &rarr; <strong>Generate new token</strong>.</li>
+          <li>Em <em>Repository access</em>, marque <strong>Only select repositories</strong> e escolha o repositório deste sistema.</li>
+          <li>Em <em>Permissions &rarr; Repository permissions</em>, abra <strong>Contents</strong> e mude para <strong>Read and write</strong>.</li>
+          <li>Clique em <strong>Generate token</strong> e cole o código gerado no campo abaixo (ele fica salvo apenas no seu navegador de administrador).</li>
+        </ol>
+      </div>
+
+      <form id="ghConfigForm" onsubmit="saveGitHubConfigForm(event)">
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ghOwner">Usuário ou Organização do GitHub *</label>
+            <input type="text" id="ghOwner" placeholder="Ex: meu-usuario" required />
+          </div>
+          <div class="form-group">
+            <label for="ghRepo">Nome do Repositório *</label>
+            <input type="text" id="ghRepo" placeholder="Ex: base-rejeicoes-fiscais" required />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ghBranch">Branch publicada no GitHub Pages *</label>
+            <input type="text" id="ghBranch" value="main" placeholder="main" required />
+          </div>
+          <div class="form-group">
+            <label for="ghPath">Arquivo de Dados no Repositório *</label>
+            <input type="text" id="ghPath" value="data.json" readonly />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="ghToken">Personal Access Token do GitHub (Permissão Contents: Read & Write)</label>
+          <input type="password" id="ghToken" placeholder="github_pat_... ou ghp_..." autocomplete="off" />
+          <small style="display:block; margin-top:0.28rem; font-size:0.76rem; color:var(--muted);">
+            Visitantes comuns não precisam preencher nada — eles já leem automaticamente o <code>data.json</code> publicado no repositório. Apenas quem cadastra Notas Técnicas/Regras precisa configurar o token.
+          </small>
+        </div>
+
+        <label style="display:inline-flex; align-items:center; gap:0.5rem; font-size:0.85rem; font-weight:600; cursor:pointer; margin-top:0.2rem;">
+          <input type="checkbox" id="ghAutoPublish" checked style="width:auto; accent-color:var(--accent);" />
+          Publicar automaticamente no GitHub sempre que eu adicionar uma Nota Técnica, Nova Regra ou editar Orientação
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" style="color:var(--danger); margin-right:auto;" onclick="clearGitHubToken()">Remover Token</button>
+          <button type="button" class="btn btn-outline" onclick="closeGitHubConfigModal()">Cancelar</button>
+          <button type="submit" id="btnSaveGhConfig" class="btn btn-primary">💾 Salvar e Testar Publicação</button>
+        </div>
+      </form>
     </div>
   </div>
 
