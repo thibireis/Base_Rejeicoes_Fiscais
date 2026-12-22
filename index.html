@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Base de Rejeições e Regras Fiscais — NF-e / NFS-e / MDF-e / CT-e</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Bibliotecas para leitura client-side de Notas Técnicas e MOCs em PDF e Planilhas Excel/CSV -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+</head>
+<body>
+
+  <header>
+    <div class="container header-inner">
+      <div>
+        <h1>Base de Conhecimento Fiscal — Documentos Eletrônicos</h1>
+        <p>Consulta unificada de rejeições, regras de validação e orientações de suporte para NF-e / NFC-e, NFS-e Nacional, MDF-e (Manifesto) e CT-e (Conhecimento de Transporte).</p>
+      </div>
+
+      <div class="header-controls">
+        <div class="theme-toggle-wrapper" title="Alternar entre Modo Claro e Modo Escuro">
+          <span id="themeLabel" class="theme-label">Modo Claro</span>
+          <label class="theme-switch" aria-label="Alternar modo escuro ou claro">
+            <input type="checkbox" id="themeToggle" onchange="toggleTheme(this)" />
+            <span class="switch-slider">
+              <span class="switch-icon">☀️</span>
+              <span class="switch-icon">🌙</span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs-bar">
+      <button type="button" id="tabNfe" class="tab-btn active" onclick="setModalidade('NF-e / NFC-e', this)">NF-e / NFC-e (Produtos)</button>
+      <button type="button" id="tabNfse" class="tab-btn" onclick="setModalidade('NFS-e Nacional', this)">NFS-e Nacional (Serviços)</button>
+      <button type="button" id="tabMdfe" class="tab-btn" onclick="setModalidade('MDF-e', this)">MDF-e (Manifesto)</button>
+      <button type="button" id="tabCte" class="tab-btn" onclick="setModalidade('CT-e', this)">CT-e (Conhecimento de Transporte)</button>
+      <button type="button" id="tabAll" class="tab-btn" onclick="setModalidade('TODAS', this)">Todas as Modalidades</button>
+    </div>
+
+    <section class="toolbar">
+      <div class="search-row">
+        <input
+          type="text"
+          id="searchInput"
+          class="search-input"
+          placeholder="Buscar por código (ex: 611, 539, E0244, 1026), RV (ex: F85, G001, H024, I01, UB18-10), tag XML ou mensagem..."
+        />
+        <button type="button" class="btn btn-primary" onclick="openNewRuleModal()">+ Nova Regra</button>
+        <button type="button" class="btn btn-nfse" onclick="openNtUploadModal()">📄 Upload Nota Técnica / PDF</button>
+        <button type="button" class="btn btn-outline" onclick="document.getElementById('importFile').click()">Importar JSON</button>
+        <input type="file" id="importFile" accept=".json" style="display:none" onchange="importJSON(event)" />
+        <button type="button" class="btn btn-outline" onclick="exportJSON()">Exportar JSON</button>
+        <button type="button" class="btn btn-outline" onclick="resetDefault()">Restaurar Padrão</button>
+      </div>
+
+      <div class="db-sync-bar">
+        <span id="dbStatusText"><span class="status-dot"></span>Carregando banco de dados...</span>
+        <div class="db-sync-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="openStoredPdfsModal()" title="Consultar PDFs de Notas Técnicas carregados no sistema">
+            📚 PDFs de NTs Salvos (<span id="savedPdfsCount">0</span>)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="linkDatabaseFile()" title="Vincula o arquivo database.js local para gravação automática no disco (Chrome/Edge)">
+            🔗 Vincular database.js
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="downloadUpdatedDatabaseJs()" title="Baixa o arquivo database.js atualizado com todas as novas regras, imagens e edições">
+            💾 Baixar database.js Atualizado
+          </button>
+        </div>
+      </div>
+
+      <div class="filters-group">
+        <div class="filters" id="ntFiltersContainer"></div>
+        <div class="filters" id="catFiltersContainer"></div>
+      </div>
+    </section>
+
+    <div class="stats">
+      <span id="resultCount">Carregando registros...</span>
+      <span id="modeHint" style="font-size: 0.8rem;">Modalidade ativa: NF-e / NFC-e</span>
+    </div>
+
+    <div id="cardsContainer" class="grid"></div>
+    <div id="loadMoreContainer" class="load-more-wrap"></div>
+  </main>
+
+  <!-- ========================================================================
+       MODAL 1: Cadastrar Nova Rejeição / Regra (+ Nova Regra)
+       ======================================================================== -->
+  <div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>Cadastrar Nova Rejeição / Regra</h2>
+        <button type="button" class="modal-close" onclick="closeNewRuleModal()" aria-label="Fechar">&times;</button>
+      </div>
+
+      <form id="addForm" onsubmit="saveRejection(event)">
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fModalidade">Modalidade *</label>
+            <select id="fModalidade">
+              <option value="NF-e / NFC-e">NF-e / NFC-e (Produtos)</option>
+              <option value="NFS-e Nacional">NFS-e Nacional (Serviços)</option>
+              <option value="MDF-e">MDF-e (Manifesto)</option>
+              <option value="CT-e">CT-e (Conhecimento de Transporte)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fCodigo">Código da Rejeição (cStat / E-código) *</label>
+            <input type="text" id="fCodigo" placeholder="Ex: 611, 739, 1275 ou E0244" required />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fRv">ID da Regra de Validação (RV)</label>
+            <input type="text" id="fRv" placeholder="Ex: F85, G084, H024, I01, UB18-10" />
+          </div>
+          <div class="form-group">
+            <label for="fNt">Nota Técnica / MOC *</label>
+            <input type="text" id="fNt" placeholder="Ex: MOC MDF-e v3.00b ou MOC CT-e v4.00" required />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="fCategoria">Tema / Categoria *</label>
+            <input type="text" id="fCategoria" placeholder="Ex: Modal Rodoviário, ANTT, CT-e Substituição..." required />
+          </div>
+          <div class="form-group">
+            <label for="fManual">Manual / Localização *</label>
+            <input type="text" id="fManual" placeholder="Ex: MOC MDF-e v3.00b - Anexo I, Item 2.2" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="fDescricao">Descrição Oficial da Rejeição *</label>
+          <input type="text" id="fDescricao" placeholder="Ex: Rejeição: Existe MDFe não encerrado para esta placa..." required />
+        </div>
+
+        <div class="form-group">
+          <label for="fRegra">Regra de Validação *</label>
+          <textarea id="fRegra" rows="2" placeholder="Descreva a condição técnica da validação..." required></textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Orientação Prática ao Cliente (Suporte) *</label>
+          <div class="rte-container">
+            <div class="rte-toolbar">
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'bold')" title="Negrito (Ctrl+B)"><b>B</b></button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'italic')" title="Itálico (Ctrl+I)"><i>I</i></button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'underline')" title="Sublinhado (Ctrl+U)"><u>U</u></button>
+              <span class="rte-divider"></span>
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'insertUnorderedList')" title="Lista com marcadores">• Lista</button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'insertOrderedList')" title="Lista numerada">1. Lista</button>
+              <span class="rte-divider"></span>
+              <button type="button" class="rte-btn" onclick="triggerRteImageUpload('newRuleImgInput')" title="Inserir imagem do computador">🖼️ Imagem</button>
+              <input type="file" id="newRuleImgInput" accept="image/*" multiple style="display:none" onchange="handleRteImageInput(event, 'newRuleRteEditor')" />
+              <button type="button" class="rte-btn" onclick="execRteCmd('newRuleRteEditor', 'removeFormat')" title="Limpar formatação">🧹 Limpar</button>
+            </div>
+            <div
+              id="newRuleRteEditor"
+              class="rte-editor"
+              contenteditable="true"
+              data-placeholder="Digite o passo a passo para o suporte, adicione tópicos ou cole prints de tela (Ctrl+V)..."
+            ></div>
+            <div class="rte-hint">
+              <span>Dica: Você pode colar prints direto com <strong>Ctrl+V</strong> ou arrastar imagens.</span>
+              <div class="rte-img-controls">
+                <span>Imagem:</span>
+                <button type="button" class="rte-btn" onclick="resizeSelectedRteImage('50%')">50%</button>
+                <button type="button" class="rte-btn" onclick="resizeSelectedRteImage('100%')">100%</button>
+                <button type="button" class="rte-btn" style="color:var(--danger)" onclick="removeSelectedRteImage()">Remover</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeNewRuleModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar no Banco de Dados</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 2: Upload de PDF / Nota Técnica e Varredura Comparativa
+       ======================================================================== -->
+  <div id="ntModalBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2>Upload de Nota Técnica / Manual (PDF, Planilha ou JSON)</h2>
+          <p style="font-size: 0.83rem; color: var(--muted); margin-top: 0.2rem;">
+            Carregue o PDF da Nota Técnica ou MOC (NF-e, NFS-e, MDF-e ou CT-e). O sistema armazena o PDF para consulta, vasculha as regras da modalidade selecionada e adiciona apenas as que ainda não existem no banco.
+          </p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeNtUploadModal()" aria-label="Fechar">&times;</button>
+      </div>
+
+      <form id="ntUploadForm" onsubmit="event.preventDefault(); scanUploadedNt();">
+        <div class="form-group">
+          <label>1. Selecione o Documento Fiscal da Nota Técnica *</label>
+          <div class="modality-radio-grid">
+            <label id="modCardNfe" class="modality-card selected-nfe">
+              <input type="radio" name="ntModalidade" value="NF-e / NFC-e" checked onchange="updateNtModalityHighlight()" />
+              <div>
+                <div class="modality-card-title">NF-e / NFC-e (Produtos)</div>
+                <div class="modality-card-desc">Notas Técnicas SEFAZ / ENCAT (Mod. 55 e 65 — cStat e RVs)</div>
+              </div>
+            </label>
+
+            <label id="modCardNfse" class="modality-card">
+              <input type="radio" name="ntModalidade" value="NFS-e Nacional" onchange="updateNtModalityHighlight()" />
+              <div>
+                <div class="modality-card-title">NFS-e Nacional (Serviços)</div>
+                <div class="modality-card-desc">Anexos e NTs SEFIN / ADN (Códigos E0001+, DPS / NFS-e)</div>
+              </div>
+            </label>
+
+            <label id="modCardMdfe" class="modality-card">
+              <input type="radio" name="ntModalidade" value="MDF-e" onchange="updateNtModalityHighlight()" />
+              <div>
+                <div class="modality-card-title">MDF-e (Manifesto)</div>
+                <div class="modality-card-desc">MOC e NTs do Manifesto Eletrônico (Mod. 58 — RVs F01+ e ANTT)</div>
+              </div>
+            </label>
+
+            <label id="modCardCte" class="modality-card">
+              <input type="radio" name="ntModalidade" value="CT-e" onchange="updateNtModalityHighlight()" />
+              <div>
+                <div class="modality-card-title">CT-e (Conhecimento de Transporte)</div>
+                <div class="modality-card-desc">MOC e NTs de Transporte (Mod. 57, 67 e 64 — RVs G, H, I e RTC)</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="ntNameInput">Identificação da NT / MOC</label>
+            <input type="text" id="ntNameInput" placeholder="Ex: MOC MDF-e v3.00b, MOC CT-e v4.00, NT 2026.001..." />
+          </div>
+          <div class="form-group">
+            <label for="ntDefaultCat">Tema / Categoria Padrão</label>
+            <input type="text" id="ntDefaultCat" placeholder="Extraído automaticamente das seções do PDF" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>2. Carregar Arquivo PDF (ou Planilha / JSON) da Nota Técnica *</label>
+          <div id="ntDropzone" class="upload-dropzone">
+            <div class="upload-dropzone-icon">📕</div>
+            <div style="font-weight: 600; color: var(--text-strong);">Clique para carregar o PDF da Nota Técnica ou arraste o arquivo aqui</div>
+            <div style="font-size: 0.79rem; color: var(--muted); margin-top: 0.25rem;">
+              Suporta <strong>PDF oficial (.pdf)</strong> de NF-e, NFS-e, MDF-e e CT-e, além de <strong>Excel/CSV (.xlsx, .xls, .csv)</strong>, <strong>JSON</strong>, <strong>HTML</strong> e <strong>TXT</strong>
+            </div>
+            <div id="ntFileBadge" class="upload-file-badge" style="display:none"></div>
+          </div>
+          <input type="file" id="ntFileInput" accept="application/pdf,.pdf,.xlsx,.xls,.csv,.json,.html,.htm,.txt,.xml" style="display:none" />
+          <label style="display:inline-flex; align-items:center; gap:0.45rem; margin-top:0.55rem; font-weight:500; font-size:0.82rem; cursor:pointer;">
+            <input type="checkbox" id="savePdfCopyCheck" checked style="width:auto; accent-color:var(--accent);" />
+            Salvar cópia do arquivo PDF na biblioteca local do sistema para leitura e consulta futura
+          </label>
+        </div>
+
+        <div id="ntScanReport" class="scan-report" style="display:none">
+          <div class="scan-metrics">
+            <div class="scan-metric-box">
+              <div id="metricTotalFound" class="scan-metric-num">0</div>
+              <div class="scan-metric-label">Encontradas no PDF/NT</div>
+            </div>
+            <div class="scan-metric-box">
+              <div id="metricExisting" class="scan-metric-num dup-count">0</div>
+              <div class="scan-metric-label">Já Existentes (Ignoradas)</div>
+            </div>
+            <div class="scan-metric-box">
+              <div id="metricNew" class="scan-metric-num new-count">0</div>
+              <div class="scan-metric-label">Novas para Adicionar</div>
+            </div>
+          </div>
+          <div id="ntPreviewList" class="scan-preview-list"></div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeNtUploadModal()">Fechar</button>
+          <button type="submit" id="btnScanNt" class="btn btn-primary">🔍 Vasculhar PDF / Nota Técnica</button>
+          <button type="button" id="btnConfirmNtImport" class="btn btn-nfse" style="display:none" onclick="confirmNtImport()">
+            ✅ Adicionar Novas Regras
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 3: Editar Orientação ao Cliente (Suporte) — Rich Text + Imagens
+       ======================================================================== -->
+  <div id="supportModalBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>Editar Orientação ao Cliente (Suporte)</h2>
+        <button type="button" class="modal-close" onclick="closeSupportEditor()" aria-label="Fechar">&times;</button>
+      </div>
+
+      <div id="supportRuleSummary" class="support-rule-summary"></div>
+
+      <form id="supportEditForm" onsubmit="saveSupportOrientation(event)">
+        <div class="form-group">
+          <label>Orientação Formatada e Imagens de Apoio</label>
+          <div class="rte-container">
+            <div class="rte-toolbar">
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'bold')" title="Negrito (Ctrl+B)"><b>B</b> Negrito</button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'italic')" title="Itálico (Ctrl+I)"><i>I</i> Itálico</button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'underline')" title="Sublinhado (Ctrl+U)"><u>U</u> Sublinhado</button>
+              <span class="rte-divider"></span>
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'insertUnorderedList')" title="Lista não ordenada (tópicos)">• Lista Tópicos</button>
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'insertOrderedList')" title="Lista ordenada (numerada)">1. Lista Numerada</button>
+              <span class="rte-divider"></span>
+              <button type="button" class="rte-btn" onclick="triggerRteImageUpload('supportImgInput')" title="Anexar imagem ou print">🖼️ Inserir Imagem</button>
+              <input type="file" id="supportImgInput" accept="image/*" multiple style="display:none" onchange="handleRteImageInput(event, 'supportRteEditor')" />
+              <button type="button" class="rte-btn" onclick="execRteCmd('supportRteEditor', 'removeFormat')" title="Remover formatação do trecho selecionado">🧹 Limpar</button>
+            </div>
+            <div
+              id="supportRteEditor"
+              class="rte-editor"
+              contenteditable="true"
+              data-placeholder="Escreva a orientação detalhada para o suporte, crie listas de verificação e insira prints de telas..."
+            ></div>
+            <div class="rte-hint">
+              <span>Cole prints da área de transferência com <strong>Ctrl+V</strong>, arraste arquivos ou clique em <strong>Inserir Imagem</strong>.</span>
+              <div class="rte-img-controls">
+                <span>Ajustar imagem selecionada:</span>
+                <button type="button" class="rte-btn" onclick="resizeSelectedRteImage('40%')">40%</button>
+                <button type="button" class="rte-btn" onclick="resizeSelectedRteImage('70%')">70%</button>
+                <button type="button" class="rte-btn" onclick="resizeSelectedRteImage('100%')">100%</button>
+                <button type="button" class="rte-btn" style="color:var(--danger)" onclick="removeSelectedRteImage()">🗑️ Excluir</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" onclick="closeSupportEditor()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">💾 Salvar Orientação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 4: Biblioteca de PDFs de Notas Técnicas Carregados
+       ======================================================================== -->
+  <div id="storedPdfsBackdrop" class="modal-backdrop">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2>📚 Biblioteca de PDFs de Notas Técnicas Carregados</h2>
+          <p style="font-size: 0.82rem; color: var(--muted); margin-top: 0.18rem;">
+            Abra, visualize ou baixe os PDFs de Notas Técnicas e MOCs enviados anteriormente.
+          </p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeStoredPdfsModal()" aria-label="Fechar">&times;</button>
+      </div>
+      <div id="storedPdfsList" style="display:flex; flex-direction:column; gap:0.6rem; min-height:100px;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" onclick="closeStoredPdfsModal()">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox para visualização ampliada das imagens anexadas nas orientações -->
+  <div id="lightboxBackdrop" class="lightbox-backdrop" onclick="closeLightbox()">
+    <img id="lightboxImg" src="" alt="Visualização ampliada" />
+  </div>
+
+  <!-- Notificações Toast -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- Scripts Desmembrados: Banco de Dados + Lógica da Aplicação -->
+  <script src="database.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
